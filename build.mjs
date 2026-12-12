@@ -1,12 +1,43 @@
 import { writeFile, mkdir } from 'node:fs/promises';
 
-// Oasis Church Rockhampton — channel UC_yAZzgTnNNndgiTLeXX1Hg
+// Oasis Church Rockhampton
 const API_KEY = process.env.YT_API_KEY;
+const CHANNEL_ID = 'UC_yAZzgTnNNndgiTLeXX1Hg';
 const UPLOADS_PLAYLIST_ID = 'UU_yAZzgTnNNndgiTLeXX1Hg'; // channel ID with UC -> UU
 
-async function main() {
-  if (!API_KEY) throw new Error('Missing YT_API_KEY secret');
+async function findServiceOverride() {
+  // One-time override for Sunday 13 December 2026 in Brisbane.
+  const now = Date.now();
+  const expires = Date.parse('2026-12-13T14:00:00+10:00');
+  if (now < Date.parse('2026-12-13T08:00:00+10:00') || now >= expires) return;
 
+  const id = '47B7hWUxHzY';
+  const serviceStart = Date.parse('2026-12-12T23:30:00Z');
+  const matchesServiceStart = time => Math.abs(Date.parse(time) - serviceStart) <= 30 * 60 * 1000;
+
+  try {
+    const response = await fetch(
+      `https://www.googleapis.com/youtube/v3/videos?part=snippet,liveStreamingDetails,status&id=${id}&key=${API_KEY}`,
+      { signal: AbortSignal.timeout(5000) }
+    );
+    if (!response.ok) return;
+
+    const video = (await response.json())?.items?.[0];
+    if (Date.now() >= expires || video?.id !== id || video.snippet?.channelId !== CHANNEL_ID ||
+        video.status?.embeddable !== true) return;
+
+    const { scheduledStartTime, actualStartTime } = video.liveStreamingDetails ?? {};
+    const state = video.snippet.liveBroadcastContent;
+    if (matchesServiceStart(scheduledStartTime) &&
+        (state === 'upcoming' || state === 'live' || matchesServiceStart(actualStartTime))) {
+      return video;
+    }
+  } catch {
+    // Use the existing selection if the direct YouTube lookup fails.
+  }
+}
+
+async function selectFromUploads() {
   // 1. Last 10 uploads
   const plRes = await fetch(
     `https://www.googleapis.com/youtube/v3/playlistItems?part=snippet&playlistId=${UPLOADS_PLAYLIST_ID}&maxResults=10&key=${API_KEY}`
@@ -26,7 +57,13 @@ async function main() {
   let target = vidData.items.find(v => v.snippet.liveBroadcastContent === 'live');
   if (!target) target = vidData.items.find(v => v.liveStreamingDetails);
   if (!target) target = vidData.items[0];
+  return target;
+}
 
+async function main() {
+  if (!API_KEY) throw new Error('Missing YT_API_KEY secret');
+
+  const target = await findServiceOverride() ?? await selectFromUploads();
   const isLive  = target.snippet.liveBroadcastContent === 'live';
   const videoId = target.id;
   const query   = isLive ? '?autoplay=1&mute=1' : '';
