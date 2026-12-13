@@ -1,47 +1,85 @@
 name: Update watchlive
+
 on:
   workflow_dispatch:
     inputs:
       verify_only:
-        description: Validate YouTube selection without publishing
+        description: Verify selection with the existing API key, without publishing
         type: boolean
         default: false
       expected_video_id:
-        description: Optional YouTube ID required for a controlled manual run
+        description: Assert the selected public YouTube video ID
         type: string
         required: false
-  # Independent pre-service safety run; the production cron-job.org schedule is unchanged.
+      override_expires_at:
+        description: With an expected ID, use direct verification until this ISO 8601 time (within 30 minutes)
+        type: string
+        required: false
+      override_baseline:
+        description: Public baseline reported by verify-only, required to release a direct override
+        type: string
+        required: false
   schedule:
-    - cron: '22 9 * * 0'
+    - cron: '7 9,13 * * 0'
       timezone: Australia/Brisbane
   pull_request:
-    paths:
-      - 'build.mjs'
-      - 'artifact-readiness.mjs'
-      - 'verify-published.mjs'
-      - 'test.mjs'
-      - '.github/workflows/watchlive.yml'
+
 permissions:
   contents: read
+
 jobs:
   pull-request-check:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
-    timeout-minutes: 3
+    timeout-minutes: 4
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 20
-      - run: node --test test.mjs
+      - run: node --test
+
+  commission:
+    if: >-
+      github.repository == 'gazzaman1/oasis-watchlive' &&
+      github.event_name == 'workflow_dispatch' && inputs.verify_only &&
+      (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/jarvis/sunday-watchlive-reliability')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check the exact authorised ref before using the existing key
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const allowed = ['refs/heads/main', 'refs/heads/jarvis/sunday-watchlive-reliability'];
+            if (!allowed.includes(context.ref)) throw new Error('This ref is ineligible for commissioning.');
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: node --test
+      - name: Verify YouTube selection without publishing
+        env:
+          YT_API_KEY: ${{ secrets.YT_API_KEY }}
+          EXPECTED_VIDEO_ID: ${{ inputs.expected_video_id }}
+          OVERRIDE_EXPIRES_AT: ${{ inputs.override_expires_at }}
+          OVERRIDE_BASELINE: ${{ inputs.override_baseline }}
+          VERIFY_ONLY: 'true'
+        run: node build.mjs
+
   build-deploy:
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    if: >-
+      github.repository == 'gazzaman1/oasis-watchlive' && github.ref == 'refs/heads/main' &&
+      (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.verify_only))
     concurrency:
       group: pages
       cancel-in-progress: false
     permissions:
       contents: read
-      actions: read
       pages: write
       id-token: write
     runs-on: ubuntu-latest
@@ -50,59 +88,120 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      - name: Confirm current main before building
+        uses: actions/github-script@v7
+        with:
+          script: |
+            if (context.ref !== 'refs/heads/main') throw new Error('Publication is restricted to main.');
+            const { data } = await github.rest.git.getRef({ ...context.repo, ref: 'heads/main' });
+            if (data.object.sha !== context.sha) throw new Error('Run a fresh workflow on current main.');
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 20
-      - name: Run deterministic safety tests
-        run: node --test test.mjs
+      - run: node --test
       - name: Build validated page
         id: build
         env:
           YT_API_KEY: ${{ secrets.YT_API_KEY }}
+          EXPECTED_VIDEO_ID: ${{ inputs.expected_video_id }}
+          OVERRIDE_EXPIRES_AT: ${{ inputs.override_expires_at }}
+          OVERRIDE_BASELINE: ${{ inputs.override_baseline }}
         run: node build.mjs
-      - name: Check manual publishing guard
-        id: guard
-        env:
-          EXPECTED_ID: ${{ inputs.expected_video_id }}
-          SELECTED_ID: ${{ steps.build.outputs.video_id }}
-          VERIFY_ONLY: ${{ inputs.verify_only }}
-          CHANGED: ${{ steps.build.outputs.changed }}
-        run: |
-          if [[ -n "$EXPECTED_ID" ]] && [[ ! "$EXPECTED_ID" =~ ^[a-zA-Z0-9_-]{11}$ || "$EXPECTED_ID" != "$SELECTED_ID" ]]; then
-            echo "::error::The selected Sunday video did not match the expected public video. Nothing was published."
-            exit 1
-          fi
-          if [[ "$CHANGED" == true && "$VERIFY_ONLY" != true ]]; then
-            echo "publish=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "publish=false" >> "$GITHUB_OUTPUT"
-          fi
-      - uses: actions/upload-pages-artifact@v3
-        if: steps.guard.outputs.publish == 'true'
+
+      - name: Upload the Pages artifact
+        id: upload
+        if: steps.build.outputs.publish == 'true'
+        uses: actions/upload-pages-artifact@v3
         with:
           name: pages-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ./public
-      - name: Bounded read-only artifact readiness check
-        if: steps.guard.outputs.publish == 'true'
+          path: public
+
+      - name: Confirm the named artifact is ready
+        if: steps.build.outputs.publish == 'true'
         uses: actions/github-script@v7
+        env:
+          UPLOADED_ARTIFACT_ID: ${{ steps.upload.outputs.artifact_id }}
         with:
           script: |
-            const { waitForArtifact } = await import(`${process.env.GITHUB_WORKSPACE}/artifact-readiness.mjs`);
-            await waitForArtifact(async () => {
-              const r = await github.rest.actions.listWorkflowRunArtifacts({
-                owner: context.repo.owner, repo: context.repo.repo,
-                run_id: context.runId, per_page: 100
+            const { waitForArtifact } = await import(process.env.GITHUB_WORKSPACE + '/artifact-readiness.mjs');
+            const name = 'pages-' + context.runId + '-' + process.env.GITHUB_RUN_ATTEMPT;
+            const artifact = await waitForArtifact(async () => {
+              const url = 'https://api.github.com/repos/' + context.repo.owner + '/' + context.repo.repo +
+                '/actions/runs/' + context.runId + '/artifacts?per_page=100';
+              const response = await fetch(url, {
+                headers: { Accept: 'application/vnd.github+json' }, signal: AbortSignal.timeout(8000),
               });
-              return r.data.artifacts;
-            }, `pages-${context.runId}-${process.env.GITHUB_RUN_ATTEMPT}`,
-            ms => new Promise(resolve => setTimeout(resolve, ms)));
-      - id: deployment
-        if: steps.guard.outputs.publish == 'true'
+              if (!response.ok) throw new Error('Public artifact listing returned HTTP ' + response.status);
+              return (await response.json()).artifacts;
+            }, name, ms => new Promise(resolve => setTimeout(resolve, ms)));
+            if (String(artifact.id) !== process.env.UPLOADED_ARTIFACT_ID) {
+              throw new Error('Artifact ID did not match the upload.');
+            }
+            core.info(JSON.stringify({ outcome: 'artifact-ready', artifact: artifact.id, name, run: context.runId, commit: context.sha }));
+
+      - name: Read back the Pages artifact
+        if: steps.build.outputs.publish == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: pages-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/watchlive-artifact
+
+      - name: Compare artifact and generated HTML
+        if: steps.build.outputs.publish == 'true'
+        shell: bash
+        run: tar -xOf "$RUNNER_TEMP/watchlive-artifact/artifact.tar" ./index.html | cmp public/index.html -
+
+      - name: Confirm source and public baseline before publishing
+        if: steps.build.outputs.publish == 'true'
+        uses: actions/github-script@v7
+        env:
+          PUBLISH_BASELINE: ${{ steps.build.outputs.baseline }}
+          PUBLISH_UNTIL: ${{ steps.build.outputs.publish_until }}
+        with:
+          script: |
+            const { assertBaseline, readHtml } = await import(process.env.GITHUB_WORKSPACE + '/verify-published.mjs');
+            const until = Number(process.env.PUBLISH_UNTIL);
+            await assertBaseline({ fetchText: readHtml, expected: process.env.PUBLISH_BASELINE, until });
+            const { data } = await github.rest.git.getRef({ ...context.repo, ref: 'heads/main' });
+            if (data.object.sha !== context.sha || Date.now() >= until) {
+              throw new Error('The release commit or time window changed. Run a fresh workflow.');
+            }
+
+      - name: Deploy the verified Pages artifact
+        id: deployment
+        if: steps.build.outputs.publish == 'true'
         uses: actions/deploy-pages@v4
         with:
           artifact_name: pages-${{ github.run_id }}-${{ github.run_attempt }}
           timeout: 180000
-      - name: Verify published page and parent iframe
-        if: steps.guard.outputs.publish == 'true'
+
+      - name: Check public Pages HTML and church iframe
+        id: public
+        if: steps.build.outputs.publish == 'true' && steps.deployment.outcome == 'success'
         run: node verify-published.mjs
+
+      - name: Check the unchanged public player source
+        id: existing
+        if: steps.build.outputs.outcome == 'unchanged'
+        env:
+          SELECTED_VIDEO_ID: ${{ steps.build.outputs.video_id }}
+          SELECTED_SERVICE_DATE: ${{ steps.build.outputs.service_date }}
+          SELECTED_STATE: ${{ steps.build.outputs.state }}
+        run: node verify-published.mjs --existing
+
+      - name: Record release outcome
+        if: always()
+        env:
+          SELECTION: ${{ steps.build.outputs.outcome }}
+          REASON: ${{ steps.build.outputs.reason }}
+          VIDEO_ID: ${{ steps.build.outputs.video_id }}
+          DEPLOYMENT: ${{ steps.deployment.outcome }}
+          PUBLIC_HTML: ${{ steps.public.outputs.public_html_verified || steps.existing.outputs.public_html_verified }}
+        run: |
+          printf '### Watch Live\n\n' >> "$GITHUB_STEP_SUMMARY"
+          printf 'Commit: %s\n\nRun: %s (%s)\n\nSelection: %s (%s)\n\nVideo: %s\n\nDeployment step: %s\n\nPublic HTML verified: %s\n\n' \
+            "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$SELECTION" "$REASON" "$VIDEO_ID" "$DEPLOYMENT" "$PUBLIC_HTML" >> "$GITHUB_STEP_SUMMARY"
+          printf 'Viewer playback requires a separate public player check.\n' >> "$GITHUB_STEP_SUMMARY"
