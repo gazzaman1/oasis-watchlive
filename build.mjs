@@ -163,7 +163,7 @@ export function render(target) {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Oasis Church — Watch Live</title>
 <style>
-  html, body { margin: 0; width: 100%; height: 100%; background: #000; }
+  html, body { margin: 0; width: 100%; height: 100%; }
   iframe { display: block; width: 100%; height: 100%; border: 0; }
 </style>
 </head>
