@@ -61,6 +61,7 @@ test('upcoming, live and replay pages use the full frame for the video', () => {
     assert.match(html, /iframe\s*\{[^}]*display:\s*block[^}]*width:\s*100%[^}]*height:\s*100%[^}]*border:\s*0/);
     assert.match(html, /<iframe\b[^>]*allowfullscreen><\/iframe>/);
     assert.doesNotMatch(html, /<footer\b|service-label/);
+    assert.doesNotMatch(html, /\bbackground(?:-color)?\s*:/i);
     assert.equal((html.match(/<script\b/g) ?? []).length, 1);
     assert.deepEqual(describePage(html), { id, date, state });
   }
