@@ -1,8 +1,7 @@
 import { appendFile, mkdir, writeFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import {
-  CHANNEL, CHANNEL_STREAMS, EXCEPTIONS, MINUTE, UPLOADS, brisbaneDate, isRockhamptonTitle,
-  isVideoId, parseTime, servicePolicy, viewerLabel,
+  CHANNEL, MINUTE, UPLOADS, isRockhamptonTitle, isVideoId, parseTime, servicePolicy,
 } from './service-policy.mjs';
 import {
   PublicationError, describePage, fingerprint, playerUrl, readHtml, readStablePage,
@@ -164,33 +163,14 @@ export function render(target) {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Oasis Church — Watch Live</title>
 <style>
-  html, body { margin: 0; height: 100%; background: #000; color: #fff; }
-  body { display: flex; flex-direction: column; font: 0.875rem system-ui, sans-serif; }
-  iframe { display: block; width: 100%; min-height: 0; flex: 1; border: 0; }
-  footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.35rem 1rem; padding: 0.45rem 0.75rem; }
-  a { color: inherit; }
+  html, body { margin: 0; width: 100%; height: 100%; }
+  iframe { display: block; width: 100%; height: 100%; border: 0; }
 </style>
 </head>
 <body>
 <iframe title="Oasis Church Rockhampton Sunday service" src="${playerUrl(selection.id, selection.state)}"
   allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen></iframe>
-<footer><span id="service-label" aria-live="polite">Rockhampton Sunday service · ${selection.date}</span>
-<a href="${CHANNEL_STREAMS}" target="_blank" rel="noopener">Oasis Church on YouTube</a></footer>
 <script id="watchlive-state" type="application/json">${asScriptJson(selection)}</script>
-<script>
-  const selection = JSON.parse(document.getElementById('watchlive-state').textContent);
-  const exceptions = ${asScriptJson(EXCEPTIONS)};
-  ${brisbaneDate.toString()}
-  ${viewerLabel.toString()}
-  function updateLabel() {
-    const label = document.getElementById('service-label');
-    const text = viewerLabel(selection, brisbaneDate(new Date()), exceptions);
-    if (label.textContent !== text) label.textContent = text;
-  }
-  updateLabel();
-  addEventListener('pageshow', updateLabel);
-  setInterval(updateLabel, 60_000);
-</script>
 </body>
 </html>
 `;
