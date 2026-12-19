@@ -53,6 +53,19 @@ test('artifact manifest must correspond to the actual nested player with a singl
   });
 });
 
+test('upcoming, live and replay pages use the full frame for the video', () => {
+  for (const state of ['upcoming', 'live', 'replay']) {
+    const html = render({ id, date, state });
+    const query = state === 'live' ? '?autoplay=1&mute=1' : '';
+    assert.ok(html.includes('src="https://www.youtube.com/embed/' + id + query + '"'));
+    assert.match(html, /iframe\s*\{[^}]*display:\s*block[^}]*width:\s*100%[^}]*height:\s*100%[^}]*border:\s*0/);
+    assert.match(html, /<iframe\b[^>]*allowfullscreen><\/iframe>/);
+    assert.doesNotMatch(html, /<footer\b|service-label/);
+    assert.equal((html.match(/<script\b/g) ?? []).length, 1);
+    assert.deepEqual(describePage(html), { id, date, state });
+  }
+});
+
 test('only the actual parent iframe source is accepted', () => {
   assert.equal(embedsPage(parent), true);
   for (const bad of [
