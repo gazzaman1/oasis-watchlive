@@ -33,6 +33,7 @@ function validateCandidate(video, service, now) {
   if (snippet.liveBroadcastContent === 'upcoming' && !hasStart && !hasEnd) state = 'upcoming';
   if (snippet.liveBroadcastContent === 'live' && started && !hasEnd) state = 'live';
   if (snippet.liveBroadcastContent === 'none' && started && end >= actual && end <= latestAllowed) state = 'replay';
+  if (service.phase === 'upcoming' && state !== 'upcoming') return null;
   return state ? { id, date: service.date, state, scheduled } : null;
 }
 
@@ -68,7 +69,7 @@ async function checkedList(api, endpoint, params) {
   return result;
 }
 
-export async function discover(api, priorId, operatorId) {
+export async function discover(api, priorId, operatorId, upcomingOnly = false) {
   const records = new Map();
   const sources = new Map();
   const add = (id, source) => {
@@ -102,7 +103,8 @@ export async function discover(api, priorId, operatorId) {
       });
       for (const item of result.items) add(item?.contentDetails?.videoId, 'uploads');
     };
-    await Promise.all([search('upcoming'), search('live'), uploads()]);
+    // A weekday check only needs upcoming events and uploads (including premieres).
+    await Promise.all(upcomingOnly ? [search('upcoming'), uploads()] : [search('upcoming'), search('live'), uploads()]);
   }
 
   const ids = [...sources.keys()].sort();
@@ -197,7 +199,7 @@ export async function build({
 }) {
   const service = servicePolicy(now);
   const operator = operatorInput(expectedId, expiry, operatorBaseline, verifyOnly, now, service);
-  const base = { serviceDate: service.date, checkpointDue: now >= service.deadline, published: false };
+  const base = { serviceDate: service.date, checkpointDue: !service.quietMissing && now >= service.deadline, published: false };
   const held = (reason, details = {}) => ({ ...base, outcome: 'kept-known-good', reason, ...details });
 
   if (service.activity !== 'active') {
@@ -211,7 +213,7 @@ export async function build({
   if (operator?.baseline && operator.baseline !== baseline) {
     throw new WatchLiveIssue('operator-baseline-changed', 'The published player changed after verify-only; verify it again');
   }
-  const { records, sources } = await discover(api, prior.id, operator?.id);
+  const { records, sources } = await discover(api, prior.id, operator?.id, service.phase === 'upcoming');
   for (const [id, foundBy] of sources) {
     if ((foundBy.has('search-upcoming') || foundBy.has('search-live')) &&
         !activeDetailsComplete(records.get(id), service)) {
@@ -220,7 +222,8 @@ export async function build({
   }
   const { target, reason, candidateIds } = selectVideo(records, service, now, prior, operator?.id);
   if (!target && operator) throw new WatchLiveIssue(reason, 'The direct override could not verify a safe service selection');
-  if (!target) return held(reason, { candidateIds, verificationFailed: verifyOnly || Boolean(expectedId) });
+  if (!target) return held(service.quietMissing && reason === 'no-current-service' && !verifyOnly && !expectedId ? 'exception' : reason,
+    { candidateIds, verificationFailed: verifyOnly || Boolean(expectedId) });
   if (expectedId && target.id !== expectedId) {
     throw new WatchLiveIssue('expected-id-mismatch', 'The verified service did not match the expected video ID');
   }

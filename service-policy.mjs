@@ -18,16 +18,16 @@ export function servicePolicy(now) {
   const today = brisbaneDate(now);
   const date = new Date(today + 'T00:00:00Z');
   const weekday = date.getUTCDay();
-  date.setUTCDate(date.getUTCDate() - weekday);
+  if (weekday !== 0) date.setUTCDate(date.getUTCDate() + 7 - weekday);
   const serviceDate = date.toISOString().slice(0, 10);
   const at = time => Date.parse(serviceDate + 'T' + time + ':00+10:00');
   const policy = {
     date: serviceDate, expected: at('09:30'), deadline: at('09:15'), opens: at('07:45'), closes: at('16:00'),
   };
-  if (weekday !== 0) return { ...policy, activity: 'between-services' };
-  if (Object.hasOwn(EXCEPTIONS, today)) return { ...policy, activity: 'exception' };
-  if (now < policy.opens || now >= policy.closes) return { ...policy, activity: 'outside-window' };
-  return { ...policy, activity: 'active' };
+  const quietMissing = Object.hasOwn(EXCEPTIONS, serviceDate);
+  if (weekday !== 0) return { ...policy, quietMissing, phase: 'upcoming', activity: 'active' };
+  if (now < policy.opens || now >= policy.closes) return { ...policy, quietMissing, activity: 'outside-window' };
+  return { ...policy, quietMissing, phase: 'service', activity: 'active' };
 }
 
 export function isVideoId(id) {
@@ -48,6 +48,8 @@ export function isRockhamptonTitle(title, date) {
     .replace(/^sunday morning service /, 'sunday service ')
     .replace(/^sunday service 0(?=\d )/, 'sunday service ')
     .replace(/\s*[-|–—]\s*(?:oasis church )?rockhampton$/, '');
+  // The confirmed online-only Christmas Day replay premiere uses this exact dated suffix.
+  if (date === '2026-12-27' && normalized === 'sunday service ' + dateWords + ' (christmas day service)') return true;
   return normalized === 'sunday service ' + dateWords;
 }
 
@@ -57,6 +59,7 @@ export function viewerLabel(selection, today, exceptions) {
     if (selection.state === 'upcoming') return 'Today’s Sunday service · Check the player for the broadcast start';
     return 'Today’s Sunday service · Check the player for live status';
   }
+  if (selection.state === 'upcoming' && selection.date > today) return 'Upcoming Sunday service · ' + selection.date;
   const previous = 'Previous service · ' + selection.date;
   if (Object.hasOwn(exceptions, today)) return exceptions[today] + ' ' + previous;
   if (new Date(today + 'T00:00:00Z').getUTCDay() === 0) {
