@@ -22,7 +22,7 @@ on:
   schedule:
     - cron: '7 9,13 * * 0'
       timezone: Australia/Brisbane
-    - cron: '17 13 * * 1-6'
+    - cron: '17 13 * * 3-6'
       timezone: Australia/Brisbane
   pull_request:
 
