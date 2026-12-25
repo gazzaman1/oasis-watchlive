@@ -178,7 +178,9 @@ test('missing deadlines, Brisbane midnight and the two exceptions are explicit',
   const midnight = new Date('2026-12-19T14:00:00Z');
   assert.equal(brisbaneDate(saturday), '2026-12-19');
   assert.equal(brisbaneDate(midnight), '2026-12-20');
-  assert.equal(servicePolicy(saturday).activity, 'between-services');
+  assert.equal(servicePolicy(saturday).activity, 'active');
+  assert.equal(servicePolicy(saturday).phase, 'upcoming');
+  assert.equal(servicePolicy(saturday).date, '2026-12-20');
   assert.equal(servicePolicy(midnight).activity, 'outside-window');
   assert.equal(servicePolicy(new Date('2026-12-19T21:45:00Z')).activity, 'active');
   assert.equal(servicePolicy(new Date('2026-12-20T06:00:00Z')).activity, 'outside-window');
@@ -186,7 +188,8 @@ test('missing deadlines, Brisbane midnight and the two exceptions are explicit',
     const f = fixture({ now: new Date(day + 'T09:30:00+10:00') });
     const outcome = await f.run();
     assert.equal(outcome.reason, 'exception');
-    assert.deepEqual(f.calls, []);
+    assert.ok(f.calls.length > 0);
+    assert.equal(outcome.checkpointDue, false);
     assert.deepEqual(f.writes, []);
   }
   for (const [now, due] of [['2026-12-19T23:14:59Z', false], ['2026-12-19T23:15:00Z', true]]) {
@@ -373,4 +376,54 @@ test('unknown Pages baseline and disk failure cannot report a publishable result
   assert.equal(broken.writes.length, 0);
   const disk = fixture({ save: async () => { throw new Error('disk full'); } });
   await assert.rejects(disk.run, /disk full/);
+});
+
+test('Friday discovery publishes the verified Sunday Christmas premiere before service day', async () => {
+  const premiere = video({ id, snippet: { title: 'Sunday Service 27 DECEMBER 2026 (Christmas day service)' },
+    liveStreamingDetails: { scheduledStartTime: '2026-12-26T23:30:00Z' } });
+  const f = fixture({ now: new Date('2026-12-25T04:00:00Z'), upcoming: [], uploads: [id], details: [premiere] });
+  const outcome = await f.run();
+  assert.equal(outcome.outcome, 'ready-to-publish');
+  assert.equal(outcome.state, 'upcoming');
+  assert.equal(outcome.id, id);
+  assert.equal(outcome.serviceDate, '2026-12-27');
+  assert.equal(f.calls.filter(call => call.endpoint === 'search').length, 1);
+  assert.equal(f.writes.length, 1);
+  assert.equal(describePage(f.writes[0]).date, '2026-12-27');
+});
+
+test('weekday discovery holds a previous replay without alerting when no matching upcoming service exists', async () => {
+  const f = fixture({ now: new Date('2026-12-25T04:00:00Z'), upcoming: [], uploads: [other], details: [replay] });
+  const outcome = await f.run();
+  assert.equal(outcome.outcome, 'kept-known-good');
+  assert.equal(outcome.checkpointDue, false);
+  assert.equal(f.writes.length, 0);
+});
+
+test('online-only date permits validated premiere and retains identity during Sunday transition', async () => {
+  const premiere = video({ id, snippet: { title: 'Sunday Service 27 DECEMBER 2026 (Christmas day service)' },
+    liveStreamingDetails: { scheduledStartTime: '2026-12-26T23:30:00Z' } });
+  const f = fixture({ now: new Date('2026-12-26T23:00:00Z'), details: [premiere] });
+  const result = await f.run();
+  assert.equal(result.id, id);
+  assert.equal(result.state, 'upcoming');
+  assert.equal(result.checkpointDue, false);
+});
+
+test('weekday discovery rejects ambiguous or wrongly dated future streams', async () => {
+  const now = new Date('2026-12-25T04:00:00Z');
+  const scheduled = { scheduledStartTime: '2026-12-26T23:30:00Z' };
+  const a = video({ id, snippet: { title: 'Sunday Service 27 December 2026' }, liveStreamingDetails: scheduled });
+  const b = video({ id: other, snippet: { title: 'Sunday Service 27 December 2026' }, liveStreamingDetails: scheduled });
+  const f = fixture({ now, upcoming: [id, other], details: [a,b] });
+  assert.equal((await f.run()).reason, 'ambiguous-service');
+  assert.equal(f.writes.length, 0);
+  const wrong = fixture({ now, details: [video({ snippet: { title: 'Sunday Service 27 December 2026 - Moura' },
+    liveStreamingDetails: scheduled })] });
+  assert.equal((await wrong.run()).outcome, 'kept-known-good');
+  assert.equal(wrong.writes.length, 0);
+});
+
+test('a future selected service is labelled upcoming, not a previous service', () => {
+  assert.match(viewerLabel({ date: '2026-12-27', id, state: 'upcoming' }, '2026-12-25', EXCEPTIONS), /Upcoming Sunday service/);
 });
