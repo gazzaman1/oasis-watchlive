@@ -427,3 +427,28 @@ test('weekday discovery rejects ambiguous or wrongly dated future streams', asyn
 test('a future selected service is labelled upcoming, not a previous service', () => {
   assert.match(viewerLabel({ date: '2026-12-27', id, state: 'upcoming' }, '2026-12-25', EXCEPTIONS), /Upcoming Sunday service/);
 });
+
+test('verified 3 January 2027 premiere tolerates its exact published title typo only for its exact video ID', async () => {
+  const januaryId = '6BXREnyuO3k';
+  const now = new Date('2026-12-30T01:24:00Z');
+  const january = video({
+    id: januaryId,
+    snippet: { title: 'Sunday Service 3 January 2026' },
+    liveStreamingDetails: { scheduledStartTime: '2027-01-02T23:30:00Z' },
+  });
+  const f = fixture({ now, upcoming: [januaryId], details: [january] });
+  const result = await f.run();
+  assert.equal(result.id, januaryId);
+  assert.equal(result.state, 'upcoming');
+  assert.equal(describePage(f.writes[0]).date, '2027-01-03');
+  for (const invalid of [
+    { ...january, id: other },
+    { ...january, snippet: { ...january.snippet, channelId: 'wrong' } },
+    { ...january, status: { ...january.status, embeddable: false } },
+    { ...january, status: { ...january.status, privacyStatus: 'unlisted' } },
+    { ...january, snippet: { ...january.snippet, title: 'Sunday Service 3 January 2026 - Moura' } },
+    { ...january, liveStreamingDetails: { scheduledStartTime: '2027-01-09T23:30:00Z' } },
+  ]) assert.equal(choose([invalid], now).reason, 'no-current-service');
+  assert.equal(choose([january], new Date('2027-01-06T01:24:00Z')).reason, 'no-current-service');
+  assert.equal(choose([{...january, snippet:{...january.snippet,title:'Sunday Service 3 January 2027'}}], now).target.id,januaryId);
+});

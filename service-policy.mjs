@@ -39,7 +39,7 @@ export function parseTime(value) {
   return Date.parse(value);
 }
 
-export function isRockhamptonTitle(title, date) {
+export function isRockhamptonTitle(title, date, videoId) {
   if (typeof title !== 'string') return false;
   const dateWords = new Intl.DateTimeFormat('en-AU', {
     timeZone: 'UTC', day: 'numeric', month: 'long', year: 'numeric',
@@ -50,6 +50,11 @@ export function isRockhamptonTitle(title, date) {
     .replace(/\s*[-|–—]\s*(?:oasis church )?rockhampton$/, '');
   // The confirmed online-only Christmas Day replay premiere uses this exact dated suffix.
   if (date === '2026-12-27' && normalized === 'sunday service ' + dateWords + ' (christmas day service)') return true;
+  // Confirmed official premiere on 3 Jan 2027 at 9:30 AEST, with a one-year title typo.
+  // Scope to the one verified ID and actual service date; channel, time, visibility,
+  // embeddability and candidate uniqueness remain required by the caller.
+  if (date === '2027-01-03' && videoId === '6BXREnyuO3k' &&
+      normalized === 'sunday service 3 january 2026') return true;
   return normalized === 'sunday service ' + dateWords;
 }
 

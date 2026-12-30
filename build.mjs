@@ -18,7 +18,7 @@ function validateCandidate(video, service, now) {
   const { id, snippet, status, liveStreamingDetails: times } = video;
   if (!isVideoId(id) || snippet?.channelId !== CHANNEL ||
       status?.privacyStatus !== 'public' || status?.embeddable !== true ||
-      !isRockhamptonTitle(snippet.title, service.date)) return null;
+      !isRockhamptonTitle(snippet.title, service.date, video.id)) return null;
 
   const scheduled = parseTime(times?.scheduledStartTime);
   if (!Number.isFinite(scheduled) || Math.abs(scheduled - service.expected) > 30 * MINUTE) return null;
@@ -51,7 +51,7 @@ function activeDetailsComplete(video, service) {
       !['upcoming', 'live', 'none'].includes(snippet.liveBroadcastContent) ||
       typeof status?.privacyStatus !== 'string' || typeof status.embeddable !== 'boolean') return false;
   if (snippet.channelId !== CHANNEL || status.privacyStatus !== 'public' || !status.embeddable ||
-      !isRockhamptonTitle(snippet.title, service.date)) return true;
+      !isRockhamptonTitle(snippet.title, service.date, video.id)) return true;
   const scheduled = parseTime(times?.scheduledStartTime);
   if (!Number.isFinite(scheduled)) return false;
   if (Math.abs(scheduled - service.expected) > 30 * MINUTE) return true;
